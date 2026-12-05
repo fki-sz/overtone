@@ -603,17 +603,8 @@ textarea {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ==============================
-   スマホ・タブレット共通：スライダー非表示 ＆ 中央ボタン維持
-============================== */
-@media (max-width: 768px) {
-  #masterVolumeSlider,
-  .master-vol-wrapper,
-  .vol-slider,
-  .volume-control-wrapper {
-    display: none !important;
-  }
-}
+
+
 
 @media (max-width: 1024px) {
   html,
@@ -692,6 +683,22 @@ textarea {
   #toneSelect {
     max-width: 100%;
   }
+
+  /* マスター音量をスマホ幅に収める */
+  .master-vol-wrapper {
+    padding: 6px 10px;
+    gap: 0;
+  }
+
+  .master-vol-wrapper .volume-icon {
+    display: none;
+  }
+
+  .master-vol-wrapper .vol-slider {
+    width: 70px;
+  }
+
+
 }
 
 /* ==============================

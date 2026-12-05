@@ -1,6 +1,9 @@
 document.addEventListener("DOMContentLoaded", () => {
+  // ==============================
   // 1. 多言語辞書（EN / JA）
-  let currentLang = "en";
+  // ==============================
+  // ブラウザの言語に合わせて初期言語を決める（日本語環境なら日本語から開始）
+  let currentLang = (navigator.language || "en").toLowerCase().startsWith("ja") ? "ja" : "en";
 
   const i18n = {
     en: {
@@ -28,16 +31,22 @@ document.addEventListener("DOMContentLoaded", () => {
       catLife: "Life",
       catCity: "City",
       catActive: "Active",
-      presetSummer:"midsummer shade",
-      presetOcean:"shoreline dusk",
-      presetHouse:"morning kitchen",
+      presetSummer: "midsummer shade",
+      presetOcean: "shoreline dusk",
+      presetHouse: "morning kitchen",
       presetForest: "deep woods rain",
-      presetRainy: "rainy commute",
+      presetRainy: "rainy window", // 日本語「雨の日の窓辺」に合わせて変更
       speedLabel: "Speed",
       toneLabel: "Tone",
       toneTeal: "Teal (Default)",
       toneMidnight: "Midnight Blue",
       toneSunset: "Warm Sunset",
+      // aria-label 用
+      ariaPlayAll: "Resume All",
+      ariaPauseAll: "Pause All",
+      ariaSwitchLang: "Switch to Japanese",
+      ariaMasterVolume: "Master Volume",
+      ariaSoundList: "Sound List",
       sounds: {
         sound1: "waves",
         sound2: "stream-deep",
@@ -78,9 +87,9 @@ document.addEventListener("DOMContentLoaded", () => {
       catLife: "生活",
       catCity: "街",
       catActive: "再生中",
-      presetSummer:"真夏の木陰",
-      presetOcean:"夕暮れの波打ち際",
-      presetHouse:"朝の台所",
+      presetSummer: "真夏の木陰",
+      presetOcean: "夕暮れの波打ち際",
+      presetHouse: "朝の台所",
       presetForest: "雨の森の奥",
       presetRainy: "雨の日の窓辺",
       speedLabel: "速さ",
@@ -88,6 +97,11 @@ document.addEventListener("DOMContentLoaded", () => {
       toneTeal: "ティール（初期設定）",
       toneMidnight: "ミッドナイトブルー",
       toneSunset: "ウォームサンセット",
+      ariaPlayAll: "すべて再開",
+      ariaPauseAll: "すべて一時停止",
+      ariaSwitchLang: "英語に切り替え",
+      ariaMasterVolume: "全体の音量",
+      ariaSoundList: "サウンドリスト",
       sounds: {
         sound1: "波音",
         sound2: "深い小川",
@@ -105,29 +119,173 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
 
+  // ==============================
   // 2. サウンドマスターデータ
+  //    （表示名は i18n.sounds に一本化。ここには持たない）
+  // ==============================
   const soundData = [
-    { id: "sound1", name: "waves", src: "sound/waves.wav", category: "Water" },
-    { id: "sound2", name: "stream-deep", src: "sound/stream-deep.wav", category: "Water" },
-    { id: "sound3", name: "stream", src: "sound/stream.wav", category: "water" },
-    { id: "sound4", name: "stream&birds", src: "sound/stream&birds.wav", category: "Water" },
-    { id: "sound5", name: "rainyforest", src: "sound/rainyforest.wav", category: "Nature" },
-    { id: "sound6", name: "cicadas", src: "sound/cicadas.wav", category: "Nature" },
-    { id: "sound7", name: "brown cicada", src: "sound/cicadas2.wav", category: "Nature" },
-    { id: "sound8", name: "bell cricket", src: "sound/eveninginsects.wav", category: "Nature" },
-    { id: "sound9", name: "clock", src: "sound/clock.mp3", category: "Life" },
-    { id: "sound10", name: "running water", src: "sound/runningwater.wav", category: "Life" },
-    { id: "sound11", name: "city traffic", src: "sound/citytraffic.mp3", category: "City" },
-    { id: "sound12", name: "rainy street", src: "sound/rainystreet.mp3", category: "City" }
+    { id: "sound1", src: "sound/waves.wav", category: "Water" },
+    { id: "sound2", src: "sound/stream-deep.wav", category: "Water" },
+    { id: "sound3", src: "sound/stream.wav", category: "Water" }, // ← "water" を "Water" に修正
+    { id: "sound4", src: "sound/stream&birds.wav", category: "Water" },
+    { id: "sound5", src: "sound/rainyforest.wav", category: "Nature" },
+    { id: "sound6", src: "sound/cicadas.wav", category: "Nature" },
+    { id: "sound7", src: "sound/cicadas2.wav", category: "Nature" },
+    { id: "sound8", src: "sound/eveninginsects.wav", category: "Nature" },
+    { id: "sound9", src: "sound/clock.mp3", category: "Life" },
+    { id: "sound10", src: "sound/runningwater.wav", category: "Life" },
+    { id: "sound11", src: "sound/citytraffic.mp3", category: "City" },
+    { id: "sound12", src: "sound/rainystreet.mp3", category: "City" }
   ];
 
-  // Audioインスタンス管理 ＆ 再生状態記録
-  const audioMap = {};
-  const userPlayingState = {};
+  // ==============================
+  // 3. Web Audio API の準備
+  //    音の流れ： source → fadeGain → volGain(個別バランス) → masterGain → スピーカー
+  //    GainNode を使うので、iPhone でも個別音量・プリセットの調合が反映される
+  // ==============================
+  const FADE_IN_SEC = 0.8;
+  const FADE_OUT_SEC = 0.4;
+
+  // 各サウンドの個別音量の初期値（0〜1）。スライダーの表示と実際の音量の両方でこの値を使う
+  const DEFAULT_SOUND_VOLUME = 0.65;
+
+  // スマホでもスライダーを表示する（true にするとスマホでは隠す。CSS 側の指定は不要になりました）
+  const HIDE_SLIDERS_ON_SMARTPHONE = false;
+
+  let audioCtx = null;
+  let masterGain = null;
   let masterVolume = 0.5;
   let activePresetKey = null;
 
-  // スマートフォン判定（iPadOS等の大画面タブレットは除外し、スマホ幅または小型タッチ端末を想定）
+  // 各サウンドの状態
+  // wantPlaying: 「鳴らしたい」状態（読み込み中でも true） / source: 実際に鳴っているノード
+  const sounds = {};
+  const userPlayingState = {};
+  soundData.forEach(item => {
+    sounds[item.id] = {
+      buffer: null,
+      loading: null,
+      source: null,
+      fadeGain: null,
+      volGain: null,
+      startedAt: 0,
+      offset: 0,
+      vol: DEFAULT_SOUND_VOLUME,
+      wantPlaying: false
+    };
+    userPlayingState[item.id] = false;
+  });
+
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+  // AudioContext はユーザー操作の中で作る必要があるため、再生時に初めて作成する
+  function ensureAudioContext() {
+    if (audioCtx) return audioCtx;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new Ctx();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = masterVolume;
+    masterGain.connect(audioCtx.destination);
+    return audioCtx;
+  }
+
+  function ensureVolGain(id) {
+    const st = sounds[id];
+    if (!st.volGain) {
+      st.volGain = audioCtx.createGain();
+      st.volGain.gain.value = st.vol;
+      st.volGain.connect(masterGain);
+    }
+    return st.volGain;
+  }
+
+  // 再生するときに初めてファイルを読み込む（preload=none 相当）
+  function loadBuffer(id) {
+    const st = sounds[id];
+    if (st.buffer) return Promise.resolve(st.buffer);
+    if (st.loading) return st.loading;
+
+    const item = soundData.find(s => s.id === id);
+    st.loading = fetch(item.src)
+      .then(res => {
+        if (!res.ok) throw new Error(`${item.src} の読み込みに失敗 (${res.status})`);
+        return res.arrayBuffer();
+      })
+      .then(data => audioCtx.decodeAudioData(data))
+      .then(decoded => {
+        st.buffer = decoded;
+        st.loading = null;
+        return decoded;
+      })
+      .catch(err => {
+        st.loading = null;
+        throw err;
+      });
+    return st.loading;
+  }
+
+  // 実際に音を鳴らし始める（継ぎ目のないループ＋フェードイン）
+  function startSource(id, buffer) {
+    const st = sounds[id];
+    const now = audioCtx.currentTime;
+
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+
+    const fadeGain = audioCtx.createGain();
+    fadeGain.gain.setValueAtTime(0, now);
+    fadeGain.gain.linearRampToValueAtTime(1, now + FADE_IN_SEC);
+
+    source.connect(fadeGain);
+    fadeGain.connect(ensureVolGain(id));
+
+    const startOffset = buffer.duration > 0 ? st.offset % buffer.duration : 0;
+    source.start(0, startOffset);
+
+    st.source = source;
+    st.fadeGain = fadeGain;
+    st.startedAt = now;
+    st.offset = startOffset;
+  }
+
+  // 音をフェードアウトして止める（再生位置を記録しておく）
+  function stopSource(id) {
+    const st = sounds[id];
+    if (!st.source || !audioCtx) return;
+
+    const now = audioCtx.currentTime;
+    const source = st.source;
+    const fadeGain = st.fadeGain;
+
+    if (st.buffer && st.buffer.duration > 0) {
+      st.offset = (st.offset + (now - st.startedAt)) % st.buffer.duration;
+    }
+
+    st.source = null;
+    st.fadeGain = null;
+
+    fadeGain.gain.cancelScheduledValues(now);
+    fadeGain.gain.setValueAtTime(fadeGain.gain.value, now);
+    fadeGain.gain.linearRampToValueAtTime(0, now + FADE_OUT_SEC);
+    source.stop(now + FADE_OUT_SEC + 0.02);
+    source.onended = () => {
+      source.disconnect();
+      fadeGain.disconnect();
+    };
+  }
+
+  function setVolume(id, value) {
+    const st = sounds[id];
+    st.vol = clamp01(value);
+    if (st.volGain && audioCtx) {
+      st.volGain.gain.setTargetAtTime(st.vol, audioCtx.currentTime, 0.05);
+    }
+  }
+
+  // ==============================
+  // 4. スマホ判定 ＆ UI ヘルパー
+  // ==============================
   function isSmartphone() {
     const isNarrowScreen = window.matchMedia("(max-width: 768px)").matches;
     const isCoarsePointer = window.matchMedia("(pointer: coarse)").matches;
@@ -135,50 +293,145 @@ document.addEventListener("DOMContentLoaded", () => {
     return isNarrowScreen || (isCoarsePointer && isSmallViewport);
   }
 
-  // 【機能】全サウンドのループ再生設定と初期音量を設定
-  soundData.forEach(item => {
-    const audio = new Audio(item.src);
-    audio.loop = true;
-    audio.volume = masterVolume;
-    audioMap[item.id] = audio;
-    userPlayingState[item.id] = false;
-  });
+  function shouldHideSliders() {
+    return HIDE_SLIDERS_ON_SMARTPHONE && isSmartphone();
+  }
 
-  // 左上の再生・一時停止ボタンの表示を更新（再生中：赤丸に⏸ / 停止中：▶︎）
+  // サウンド項目の見た目（ボタン・背景・スライダー表示）を更新
+  // state: "on" | "off" | "loading"
+  function setItemUI(id, state) {
+    const playBtn = document.getElementById(`btn-${id}`);
+    const volWrap = document.getElementById(`volWrap-${id}`);
+    const soundItem = document.getElementById(`item-${id}`);
+    const isOn = state === "on" || state === "loading";
+
+    if (playBtn) {
+      playBtn.textContent = state === "loading" ? "…" : (isOn ? "⏸" : "▶︎");
+      playBtn.classList.toggle("playing", isOn);
+    }
+    if (soundItem) soundItem.classList.toggle("active", isOn);
+    if (volWrap) {
+      volWrap.style.display = isOn && !shouldHideSliders() ? "flex" : "none";
+    }
+  }
+
+  // ==============================
+  // 5. 再生・停止
+  // ==============================
   const globalPauseBtn = document.getElementById("globalPauseBtn");
 
   function updateGlobalPlayButtonUI() {
     if (!globalPauseBtn) return;
-    const isAnyPlaying = soundData.some(item => audioMap[item.id] && !audioMap[item.id].paused);
+    const dict = i18n[currentLang];
+    const isAnyPlaying = soundData.some(item => sounds[item.id].wantPlaying);
     const iconEl = globalPauseBtn.querySelector(".global-btn-icon");
 
-    if (isAnyPlaying) {
-      globalPauseBtn.classList.add("is-playing");
-      globalPauseBtn.classList.remove("is-paused");
-      if (iconEl) {
-        iconEl.textContent = "⏸";
-      } else {
-        globalPauseBtn.textContent = "⏸";
-      }
-      globalPauseBtn.setAttribute("aria-label", "Pause All");
-    } else {
-      globalPauseBtn.classList.remove("is-playing");
-      globalPauseBtn.classList.add("is-paused");
-      if (iconEl) {
-        iconEl.textContent = "▶︎";
-      } else {
-        globalPauseBtn.textContent = "▶︎";
-      }
-      globalPauseBtn.setAttribute("aria-label", "Resume All");
+    globalPauseBtn.classList.toggle("is-playing", isAnyPlaying);
+    globalPauseBtn.classList.toggle("is-paused", !isAnyPlaying);
+    if (iconEl) iconEl.textContent = isAnyPlaying ? "⏸" : "▶︎";
+    globalPauseBtn.setAttribute("aria-label", isAnyPlaying ? dict.ariaPauseAll : dict.ariaPlayAll);
+  }
+
+  // 【機能】指定したサウンドを再生する（vol を渡すとその個別音量に設定）
+  async function playAudio(id, vol = null) {
+    const st = sounds[id];
+    if (!st) return;
+
+    // ユーザー操作の最中に AudioContext を用意（await より前に呼ぶのが重要）
+    ensureAudioContext();
+
+    const slider = document.getElementById(`slider-${id}`);
+    if (vol !== null) {
+      setVolume(id, parseFloat(vol));
+      if (slider) slider.value = st.vol;
+    } else if (slider) {
+      setVolume(id, parseFloat(slider.value));
+    }
+
+    // すでに鳴っている／読み込み中なら音量だけ反映して終わり
+    if (st.wantPlaying) return;
+
+    st.wantPlaying = true;
+    userPlayingState[id] = true;
+    setItemUI(id, st.buffer ? "on" : "loading");
+    updateGlobalPlayButtonUI();
+
+    try {
+      if (audioCtx.state === "suspended") await audioCtx.resume();
+      const buffer = await loadBuffer(id);
+
+      // 読み込み中に止められていたら鳴らさない
+      if (!st.wantPlaying || st.source) return;
+
+      ensureVolGain(id);
+      startSource(id, buffer);
+      setItemUI(id, "on");
+    } catch (err) {
+      console.error("再生エラー:", err);
+      st.wantPlaying = false;
+      userPlayingState[id] = false;
+      setItemUI(id, "off");
+    }
+    updateGlobalPlayButtonUI();
+  }
+
+  // 【機能】指定したサウンドを一時停止（再生位置は保持）
+  function pauseAudio(id) {
+    const st = sounds[id];
+    if (!st) return;
+    st.wantPlaying = false;
+    stopSource(id);
+    userPlayingState[id] = false;
+    setItemUI(id, "off");
+    updateGlobalPlayButtonUI();
+  }
+
+  // 【機能】指定したサウンドを停止し、再生位置を先頭に戻す
+  function stopAudioCompletely(id) {
+    const st = sounds[id];
+    if (!st) return;
+    st.wantPlaying = false;
+    stopSource(id);
+    st.offset = 0; // stopSource の後で 0 に戻す
+    userPlayingState[id] = false;
+    setItemUI(id, "off");
+    updateGlobalPlayButtonUI();
+  }
+
+  function stopAllSoundsCompletely() {
+    soundData.forEach(item => stopAudioCompletely(item.id));
+  }
+
+  // 【機能】鳴っているすべての音を一時停止（再開用に記録）
+  function pauseAllSounds() {
+    const playingIds = soundData.filter(item => sounds[item.id].wantPlaying).map(item => item.id);
+    playingIds.forEach(id => pauseAudio(id));
+    playingIds.forEach(id => { userPlayingState[id] = true; });
+    updateGlobalPlayButtonUI();
+  }
+
+  // 【機能】一時停止前に鳴っていた音（なければ最初の音）を再開
+  function resumeAllSounds() {
+    const hasSavedPlaying = soundData.some(item => userPlayingState[item.id]);
+    if (hasSavedPlaying) {
+      soundData.forEach(item => {
+        if (userPlayingState[item.id]) playAudio(item.id);
+      });
+    } else if (soundData.length > 0) {
+      playAudio(soundData[0].id);
     }
   }
 
-  // 言語切替の反映
+  // ==============================
+  // 6. 言語切替
+  // ==============================
   const langToggleBtn = document.getElementById("langToggleBtn");
 
   function applyLanguage(lang) {
     currentLang = lang;
     const dict = i18n[lang];
+
+    document.documentElement.lang = lang;
 
     document.querySelectorAll("[data-i18n]").forEach(el => {
       const key = el.dataset.i18n;
@@ -193,26 +446,34 @@ document.addEventListener("DOMContentLoaded", () => {
 
     soundData.forEach(item => {
       const nameEl = document.querySelector(`#item-${item.id} .sound-name`);
-      if (nameEl && dict.sounds && dict.sounds[item.id]) {
-        nameEl.textContent = dict.sounds[item.id];
-      }
+      if (nameEl) nameEl.textContent = dict.sounds[item.id] || item.id;
     });
 
     if (langToggleBtn) {
       langToggleBtn.textContent = lang === "en" ? "JA" : "EN";
+      langToggleBtn.setAttribute("aria-label", dict.ariaSwitchLang);
     }
+
+    const masterSlider = document.getElementById("masterVolumeSlider");
+    if (masterSlider) masterSlider.setAttribute("aria-label", dict.ariaMasterVolume);
+
+    const openSoundListBtn = document.getElementById("openSoundListBtn");
+    if (openSoundListBtn) openSoundListBtn.setAttribute("aria-label", dict.ariaSoundList);
+
+    updateGlobalPlayButtonUI();
   }
 
-  // 【機能】言語切替ボタンをクリックしたときに英語と日本語を入れ替える
   if (langToggleBtn) {
     langToggleBtn.addEventListener("click", () => {
       applyLanguage(currentLang === "en" ? "ja" : "en");
     });
   }
 
-  // 音量スライダーの表示・非表示を端末に合わせて反映
+  // ==============================
+  // 7. スライダー表示の切替（端末に合わせる）
+  // ==============================
   function applyVolumeSliderVisibility() {
-    const hideSliders = isSmartphone();
+    const hideSliders = shouldHideSliders();
 
     const masterSlider = document.getElementById("masterVolumeSlider");
     if (masterSlider) {
@@ -226,20 +487,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
     soundData.forEach(item => {
       const volWrap = document.getElementById(`volWrap-${item.id}`);
-      const soundItem = document.getElementById(`item-${item.id}`);
-      const isPlaying = soundItem ? soundItem.classList.contains("active") : false;
-
-      if (volWrap) {
-        if (hideSliders) {
-          volWrap.style.display = "none";
-        } else {
-          volWrap.style.display = isPlaying ? "flex" : "none";
-        }
-      }
+      if (!volWrap) return;
+      const isOn = sounds[item.id].wantPlaying;
+      volWrap.style.display = hideSliders ? "none" : (isOn ? "flex" : "none");
     });
   }
 
-  // 【機能】サウンドリストモーダルの開く・閉じる・背景クリックで閉じる操作
+  // ==============================
+  // 8. モーダルの開閉（サウンドリスト / About）
+  // ==============================
   const soundModal = document.getElementById("soundModal");
   const openSoundListBtn = document.getElementById("openSoundListBtn");
   const closeSoundListBtn = document.getElementById("closeSoundListBtn");
@@ -251,23 +507,15 @@ document.addEventListener("DOMContentLoaded", () => {
       applyVolumeSliderVisibility();
     });
   }
-
   if (closeSoundListBtn && soundModal) {
-    closeSoundListBtn.addEventListener("click", () => {
-      soundModal.classList.remove("open");
-    });
+    closeSoundListBtn.addEventListener("click", () => soundModal.classList.remove("open"));
   }
-
   if (soundModal) {
     soundModal.addEventListener("click", (e) => {
-      if (e.target === soundModal) {
-        soundModal.classList.remove("open");
-      }
+      if (e.target === soundModal) soundModal.classList.remove("open");
     });
   }
 
-
-  // 【機能】Aboutモーダルの開く・閉じる・背景クリックで閉じる操作
   const aboutModal = document.getElementById("aboutModal");
   const openAboutBtn = document.getElementById("openAboutBtn");
   const closeAboutBtn = document.getElementById("closeAboutBtn");
@@ -284,8 +532,9 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-
-  // 【機能】サウンド一覧のDOM要素を生成し、各サウンドの再生/停止・個別音量操作を紐づける
+  // ==============================
+  // 9. サウンド一覧の生成
+  // ==============================
   const container = document.getElementById("soundListContainer");
   if (container) {
     soundData.forEach(item => {
@@ -295,15 +544,16 @@ document.addEventListener("DOMContentLoaded", () => {
       soundEl.dataset.soundId = item.id;
       soundEl.dataset.category = item.category;
 
-      const initialName = (i18n[currentLang] && i18n[currentLang].sounds[item.id]) || item.name;
+      const initialName = i18n[currentLang].sounds[item.id] || item.id;
 
+      // スライダーの初期値は DEFAULT_SOUND_VOLUME。全体音量は masterGain 側で掛かる
       soundEl.innerHTML = `
         <div class="sound-item-header">
           <span class="sound-name">${initialName}</span>
           <button class="play-toggle-btn" id="btn-${item.id}" type="button">▶︎</button>
         </div>
         <div class="volume-control-wrapper" id="volWrap-${item.id}" style="display: none;">
-          <input type="range" class="vol-slider" min="0" max="1" step="0.01" value="${masterVolume}" id="slider-${item.id}">
+          <input type="range" class="vol-slider" min="0" max="1" step="0.01" value="${DEFAULT_SOUND_VOLUME}" id="slider-${item.id}">
         </div>
       `;
 
@@ -311,145 +561,30 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const playBtn = soundEl.querySelector(`#btn-${item.id}`);
       const slider = soundEl.querySelector(`#slider-${item.id}`);
-      const audio = audioMap[item.id];
 
       if (playBtn) {
         playBtn.addEventListener("click", () => {
-          if (audio.paused) {
-            playAudio(item.id);
-          } else {
+          if (sounds[item.id].wantPlaying) {
             pauseAudio(item.id);
+          } else {
+            playAudio(item.id);
           }
         });
       }
 
       if (slider) {
         slider.addEventListener("input", (e) => {
-          if (isSmartphone()) return;
-          const indVol = parseFloat(e.target.value);
-          audio.volume = Math.max(0, Math.min(1, indVol * masterVolume));
+          setVolume(item.id, parseFloat(e.target.value));
         });
       }
     });
   }
 
-
-  // 【機能】指定したサウンドを再生し、音量・ボタン表示・再生中状態を更新する
-  function playAudio(id, vol = null) {
-    const audio = audioMap[id];
-    const playBtn = document.getElementById(`btn-${id}`);
-    const volWrap = document.getElementById(`volWrap-${id}`);
-    const soundItem = document.getElementById(`item-${id}`);
-    const slider = document.getElementById(`slider-${id}`);
-
-    if (!audio) return;
-
-    if (isSmartphone()) {
-      audio.volume = masterVolume;
-    } else {
-      const targetVol = vol !== null ? parseFloat(vol) : (slider ? parseFloat(slider.value) : 1);
-      if (slider && vol !== null) {
-        slider.value = targetVol;
-      }
-      audio.volume = Math.max(0, Math.min(1, targetVol * masterVolume));
-    }
-
-    audio.play()
-      .then(() => {
-        updateGlobalPlayButtonUI();
-      })
-      .catch(err => console.error("再生エラー:", err));
-
-    if (playBtn) {
-      playBtn.textContent = "⏸";
-      playBtn.classList.add("playing");
-    }
-    if (soundItem) soundItem.classList.add("active");
-    if (volWrap) {
-      volWrap.style.display = isSmartphone() ? "none" : "flex";
-    }
-    userPlayingState[id] = true;
-    updateGlobalPlayButtonUI();
-  }
-
-  // 【機能】指定したサウンドを一時停止し、ボタンと表示状態を戻す
-  function pauseAudio(id) {
-    const audio = audioMap[id];
-    const playBtn = document.getElementById(`btn-${id}`);
-    const volWrap = document.getElementById(`volWrap-${id}`);
-    const soundItem = document.getElementById(`item-${id}`);
-
-    if (!audio) return;
-
-    audio.pause();
-    if (playBtn) {
-      playBtn.textContent = "▶︎";
-      playBtn.classList.remove("playing");
-    }
-    if (soundItem) soundItem.classList.remove("active");
-    if (volWrap) volWrap.style.display = "none";
-    userPlayingState[id] = false;
-    updateGlobalPlayButtonUI();
-  }
-
-
-  // 【機能】指定したサウンドを停止し、再生位置（currentTime）を先頭（0秒）に戻す
-  function stopAudioCompletely(id) {
-    const audio = audioMap[id];
-    if (!audio) return;
-
-    audio.pause();
-    audio.currentTime = 0;
-    userPlayingState[id] = false;
-
-    const playBtn = document.getElementById(`btn-${id}`);
-    const volWrap = document.getElementById(`volWrap-${id}`);
-    const soundItem = document.getElementById(`item-${id}`);
-    if (playBtn) {
-      playBtn.textContent = "▶︎";
-      playBtn.classList.remove("playing");
-    }
-    if (soundItem) soundItem.classList.remove("active");
-    if (volWrap) volWrap.style.display = "none";
-    updateGlobalPlayButtonUI();
-  }
-
-
-  // 【機能】すべてのサウンドを完全停止する
-  function stopAllSoundsCompletely() {
-    soundData.forEach(item => stopAudioCompletely(item.id));
-  }
-
-  // 【機能】現在再生中のすべてのサウンドを一時停止する
-  function pauseAllSounds() {
-    soundData.forEach(item => {
-      if (audioMap[item.id] && !audioMap[item.id].paused) {
-        pauseAudio(item.id);
-        userPlayingState[item.id] = true;
-      }
-    });
-    updateGlobalPlayButtonUI();
-  }
-
-  // 【機能】一時停止前に鳴っていた音（なければ最初の音）を再開する
-  function resumeAllSounds() {
-    const hasSavedPlaying = soundData.some(item => userPlayingState[item.id]);
-    if (hasSavedPlaying) {
-      soundData.forEach(item => {
-        if (userPlayingState[item.id]) {
-          playAudio(item.id);
-        }
-      });
-    } else if (soundData.length > 0) {
-      playAudio(soundData[0].id);
-    }
-    updateGlobalPlayButtonUI();
-  }
-
-  // 【機能】選択されたカテゴリーまたはID配列に合わせてサウンド一覧の表示・非表示を切り替える
+  // ==============================
+  // 10. サウンド一覧のフィルタ
+  // ==============================
   function filterSoundList(target) {
-    const soundItems = document.querySelectorAll(".sound-item");
-    soundItems.forEach(item => {
+    document.querySelectorAll(".sound-item").forEach(item => {
       const soundId = item.dataset.soundId;
       const category = item.dataset.category;
 
@@ -462,10 +597,12 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 左上の再生・一時停止ボタン（再生中は赤丸に⏸、停止中は▶︎）
+  // ==============================
+  // 11. 全体の再生/一時停止ボタン ＆ マスター音量
+  // ==============================
   if (globalPauseBtn) {
     globalPauseBtn.addEventListener("click", () => {
-      const isAnyPlaying = soundData.some(item => audioMap[item.id] && !audioMap[item.id].paused);
+      const isAnyPlaying = soundData.some(item => sounds[item.id].wantPlaying);
       if (isAnyPlaying) {
         pauseAllSounds();
       } else {
@@ -474,27 +611,21 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 【機能】マスターボリュームスライダーを動かしたとき、全サウンドの音量に反映する
   const masterVolumeSlider = document.getElementById("masterVolumeSlider");
   if (masterVolumeSlider) {
     masterVolumeSlider.addEventListener("input", (e) => {
-      if (isSmartphone()) return;
-      masterVolume = parseFloat(e.target.value);
-      soundData.forEach(item => {
-        const audio = audioMap[item.id];
-        const slider = document.getElementById(`slider-${item.id}`);
-        const indVol = slider ? parseFloat(slider.value) : 1;
-        if (audio) {
-          audio.volume = Math.max(0, Math.min(1, indVol * masterVolume));
-        }
-      });
+      masterVolume = clamp01(parseFloat(e.target.value));
+      if (masterGain && audioCtx) {
+        masterGain.gain.setTargetAtTime(masterVolume, audioCtx.currentTime, 0.05);
+      }
     });
   }
 
-
-  // 【機能】おすすめプリセットの定義（プリセット名：{ サウンドID: 個別音量 }）
+  // ==============================
+  // 12. プリセット
+  // ==============================
   const presets = {
-    Summer: { sound6: 0.6, sound2: 0.5 , sound4: 0.25},
+    Summer: { sound6: 0.6, sound2: 0.5, sound4: 0.25 },
     Ocean: { sound1: 0.7, sound8: 0.35, sound11: 0.2 },
     House: { sound10: 0.55, sound9: 0.7, sound4: 0.25 },
     RainyForest: { sound5: 0.7, sound2: 0.4, sound6: 0.15 },
@@ -505,12 +636,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const activePresetTagBtn = document.getElementById("activePresetTagBtn");
   const tagButtons = document.querySelectorAll(".tag-btn");
 
-
-  // 【機能】プリセットボタンのクリック処理（選択で再生・絞り込み、再クリックで解除・停止）
+  // プリセット選択で再生・絞り込み、再クリックで解除・停止
   presetButtons.forEach(btn => {
     btn.addEventListener("click", () => {
       const presetKey = btn.dataset.preset;
 
+      // 同じプリセットをもう一度押した → 解除して停止
       if (activePresetKey === presetKey) {
         stopAllSoundsCompletely();
         activePresetKey = null;
@@ -530,17 +661,18 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
+      // 別のプリセットへ切替：いったん全停止してから新しい調合を鳴らす
+      // （停止は即座にフラグが切り替わるため、直後の play と衝突しない）
       stopAllSoundsCompletely();
       presetButtons.forEach(b => b.classList.remove("active-preset"));
       btn.classList.add("active-preset");
-
       activePresetKey = presetKey;
 
       const targetPreset = presets[presetKey];
       if (targetPreset) {
         const targetSoundIds = Object.keys(targetPreset);
         targetSoundIds.forEach(soundId => {
-          playAudio(soundId, targetPreset[soundId]);
+          playAudio(soundId, targetPreset[soundId]); // スマホでも個別音量が反映される
         });
         filterSoundList(targetSoundIds);
 
@@ -553,8 +685,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-
-  // 【機能】カテゴリータブをクリックしたときの絞り込みとアクティブ表示切替
+  // カテゴリータブの絞り込み
   tagButtons.forEach(btn => {
     btn.addEventListener("click", () => {
       const selectedCategory = btn.dataset.category;
@@ -569,22 +700,20 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-
-  // 【機能】背景アニメーションの速さスライダー変更時に各円のアニメーション時間を更新
+  // ==============================
+  // 13. 背景（速さ・色合い）
+  // ==============================
   const speedSlider = document.getElementById("speedSlider");
   if (speedSlider) {
     speedSlider.addEventListener("input", (e) => {
       const val = e.target.value;
-      const circles = document.querySelectorAll(".circles li");
-      circles.forEach((li, index) => {
+      document.querySelectorAll(".circles li").forEach((li, index) => {
         const durationFactor = (index % 3 === 0) ? 0.6 : (index % 2 === 0 ? 1.0 : 1.4);
         li.style.animationDuration = `${val * durationFactor}s`;
       });
     });
   }
 
-
-  // 【機能】背景色合い（Tone）の選択に応じて body のテーマクラスとSVGアイコンを切り替える
   const toneSelect = document.getElementById("toneSelect");
 
   function updateThemeIcons(theme) {
@@ -603,16 +732,15 @@ document.addEventListener("DOMContentLoaded", () => {
       } else if (theme === "sunset") {
         document.body.classList.add("theme-sunset");
       }
-      // 色合いを変えたときにもアイコンを切り替える
       updateThemeIcons(theme);
     });
-
-    // 初期表示時のテーマに合わせてアイコンを反映
     updateThemeIcons(toneSelect.value);
   }
 
-  // 【機能】ページ読み込み時の初期表示反映と、画面サイズ変更時のスライダー再判定
-  applyLanguage("en");
+  // ==============================
+  // 14. 初期化
+  // ==============================
+  applyLanguage(currentLang);
   applyVolumeSliderVisibility();
   updateGlobalPlayButtonUI();
   window.addEventListener("resize", applyVolumeSliderVisibility);
